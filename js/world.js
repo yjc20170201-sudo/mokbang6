@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { Region, ribbonMesh, toon } from './map.js';
-import { Member, makeTrain, makeTaxi, makePlane, makeBoat, makeBuoy } from './chars.js';
+import { Member, makeTrain, makeTaxi, makeBus, makePlane, makeBoat, makeBuoy } from './chars.js';
 import { buildLandmark, LANDMARKS } from './landmarks.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -115,7 +115,7 @@ export class World {
   // ---------- crew ----------
   setCrew(defs) {
     for (const m of this.members) this.party.remove(m.root);
-    this.members = defs.map(d => { const m = new Member(d, 13); m.root.traverse(o => { if (o.isMesh) o.castShadow = true; }); this.party.add(m.root); return m; });
+    this.members = defs.map(d => { const size = d.kid ? 9.5 : 13, m = new Member(d, size); m.size = size; m.root.traverse(o => { if (o.isMesh) o.castShadow = true; }); this.party.add(m.root); return m; });
   }
   get leader() { return this.members[0]; }
   partyCenter() { const c = V(); if (!this.members.length) return c; for (const m of this.members) c.add(m.root.position); return c.multiplyScalar(1 / this.members.length); }
@@ -323,12 +323,12 @@ export class World {
     pts = pts.map(p => p.clone().setY(0));
     const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.2);
     const len = curve.getLength(), dur = Math.min(maxDur, Math.max(minDur, len / speed));
-    const vs = vehicle === 'taxi' ? Array.from({ length: Math.max(1, opts.count || 2) }, (_, i) => i % 2 ? makeTaxi('#2d4a2b', '#ffd54f') : makeTaxi()) : vehicle === 'boat' ? [makeBoat()] : vehicle === 'plane' ? [makePlane()] : [makeTrain(color, 3)];
+    const vs = vehicle === 'taxi' ? Array.from({ length: Math.max(1, opts.count || 2) }, (_, i) => i % 2 ? makeTaxi('#2d4a2b', '#ffd54f') : makeTaxi()) : vehicle === 'boat' ? [makeBoat()] : vehicle === 'bus' ? [makeBus()] : vehicle === 'plane' ? [makePlane()] : [makeTrain(color, 3)];
     vs.forEach(v => { v.traverse(o => { if (o.isMesh) o.castShadow = true; }); this.fx.add(v); });
     // members hop in
     const c0 = curve.getPointAt(0);
-    await this.animate(0.45, t => this.members.forEach(m => { m.root.position.lerp(c0, t * 0.25); m.root.scale.setScalar(13 * (1 - t)); }));
-    this.members.forEach(m => { m.root.visible = false; m.root.scale.setScalar(13); });
+    await this.animate(0.45, t => this.members.forEach(m => { m.root.position.lerp(c0, t * 0.25); m.root.scale.setScalar(m.size * (1 - t)); }));
+    this.members.forEach(m => { m.root.visible = false; m.root.scale.setScalar(m.size); });
     let tag = null;
     if (label) { tag = this.addLabel({ html: `<div class="bdg">${label}</div>`, cls: 'say', obj: vs[0], offsetY: vehicle === 'train' ? 60 : 40 }); tag.el.style.pointerEvents = 'none'; }
     const carLen = vs[0].userData.carLen ? vs[0].userData.carLen * vs[0].scale.x : 40;
@@ -357,7 +357,7 @@ export class World {
     const end = curve.getPointAt(1);
     vs.forEach(v => { this.fx.remove(v); disposeTree(v); });
     this.members.forEach((m, i) => { m.root.visible = true; m.root.position.copy(end).add(V((i % 3 - 1) * 16, 0, (Math.floor(i / 3) - 0.5) * 16)); });
-    await this.animate(0.3, t => this.members.forEach(m => m.root.scale.setScalar(13 * (0.3 + 0.7 * t))));
+    await this.animate(0.3, t => this.members.forEach(m => m.root.scale.setScalar(m.size * (0.3 + 0.7 * t))));
   }
   async departOffMap(pts, opts) { // board and leave the region (camera stays)
     await this.ride(pts, { ...opts, minDur: 2.2, maxDur: 3.2 });

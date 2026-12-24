@@ -24,11 +24,11 @@ const Q = {
   pixelRatio: Math.min(window.devicePixelRatio || 1, lowEnd ? 1.25 : coarse ? 1.75 : 2),
 };
 
-const CITY_LOADERS = { osaka: () => import('./data/osaka.js'), tokyo: () => import('./data/tokyo.js') };
+const CITY_LOADERS = { osaka: () => import('./data/osaka.js'), tokyo: () => import('./data/tokyo.js'), fukuoka: () => import('./data/fukuoka.js') };
 const S = {
   city: store.get('city', null), day: 0, stop: 0,
   tab: 'here', sheet: 'peek', viewPlace: null, here: null, nearFilter: 'all', openNow: false,
-  crew: loadCrew(),
+  crew: loadCrew(store.get('city', null)),
   krw: store.get('krw', null),
 };
 let C = null;            // current city data
@@ -41,7 +41,7 @@ let gen = 0; // bumps on city switch so stale animations stop touching the new c
 const krwRate = () => S.krw || C?.fx?.krwPerJpy || 8.6;
 const yen = n => '¥' + Math.round(n).toLocaleString('ko-KR');
 const won = n => { const w = n * krwRate(); return w >= 10000 ? `약 ${(w / 10000).toFixed(w >= 100000 ? 0 : 1)}만원` : `약 ${Math.round(w / 100) * 100}원`; };
-const priceText = p => !p ? '—' : p[0] === p[1] ? yen(p[0]) : `${yen(p[0])}–${yen(p[1]).slice(1)}`;
+const priceText = p => !p ? '—' : p[1] === 0 ? '무료' : p[0] === p[1] ? yen(p[0]) : `${yen(p[0])}–${yen(p[1]).slice(1)}`;
 const place = id => C.places[id];
 function regionOf(p) {
   if (!p) return 'none';
@@ -73,11 +73,17 @@ function applyRain() {
 }
 function setRain(di, on) {
   if (busy) return;
+  const was = curStop();
   store.set(rainKey(di), on ? true : null);
   applyRain();
-  if (S.day === di) { S.stop = 0; S.viewPlace = null; store.set('pos', { city: C.id, day: S.day, stop: S.stop }); }
+  const U = dryOf(di).rain.ui;
+  if (S.day === di) {
+    // the other team's day opens at the same time of day; a rainy-day plan starts over from the morning
+    S.stop = U?.split ? Math.max(0, C.days[di].stops.findLastIndex(st => st.t <= was.t)) : 0;
+    S.viewPlace = null; store.set('pos', { city: C.id, day: S.day, stop: S.stop });
+  }
   GPS.dismissed = null;
-  toast(on ? '☔ 비 오는 날 플랜으로 바꿨어요' : '🌤️ 원래 일정으로 돌아왔어요', 2600);
+  toast(on ? U?.toastOn || '☔ 비 오는 날 플랜으로 바꿨어요' : U?.toastOff || '🌤️ 원래 일정으로 돌아왔어요', 2600);
   showStop();
 }
 function albumChip(d, list) { // which plan version the day's photos came from
@@ -88,8 +94,9 @@ function albumChip(d, list) { // which plan version the day's photos came from
   return r && !w ? dry.rain.chip : w && !r ? dry.chip : `${dry.chip} / ${dry.rain.chip}`;
 }
 function rainCard(di, style = '') {
-  const d = C.days[di], dry = dryOf(di);
+  const d = C.days[di], dry = dryOf(di), U = dry.rain?.ui;
   if (!dry.rain) return '';
+  if (U) return `<div class="card rain-card"${style ? ` style="${style}"` : ''}><p>${d.isRain ? U.rain : U.dry}</p><button class="small-btn" data-rain="${d.isRain ? 0 : 1}">${d.isRain ? U.rainBtn : U.dryBtn}</button></div>`;
   return d.isRain
     ? `<div class="card rain-card"${style ? ` style="${style}"` : ''}><p>☔ <b>비 오는 날 플랜</b>으로 보고 있어요. 바다가 괜찮으면 원래대로 돌리세요.</p><button class="small-btn" data-rain="0">🌤️ 원래 일정으로 (${esc(dry.chip || '')})</button></div>`
     : `<div class="card rain-card"${style ? ` style="${style}"` : ''}><p>☔ 태풍·높은 파도로 바다가 취소되면 → <b>${esc(dry.rain.title)}</b></p><button class="small-btn" data-rain="1">☔ 비 오는 날 플랜으로 바꾸기</button></div>`;
@@ -134,7 +141,16 @@ function realViewLinks(p) {
     + (IS_IOS && regionOf(p) !== 'shirahama' ? a(`https://maps.apple.com/look-around?coordinate=${ll(p)}`, '🍎 애플 둘러보기') : '');
 }
 function toast(msg, ms = 2400) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms); }
-function loadCrew() { // [{ c: character index, name }], 2–8 people
+// the Fukuoka family trip keeps its own crew, apart from the friends' names
+const isFamilyCity = city => city === 'fukuoka';
+const crewKey = city => isFamilyCity(city) ? 'crew:fukuoka' : 'crew2';
+function loadFamily() {
+  const v = store.get('crew:fukuoka', null);
+  if (Array.isArray(v)) { const ok = v.filter(m => Number.isInteger(m?.c) && m.c >= 0 && m.c < 8).slice(0, 8); if (ok.length >= 2) return ok; }
+  return Array.from({ length: 8 }, (_, c) => ({ c, name: '' }));
+}
+function loadCrew(city) { // [{ c: character index, name }], 2–8 people
+  if (city === 'fukuoka') return loadFamily(); // plain function, no consts: this runs while S is built
   // who is actually going (2026-10-30); 혁민 can't make it. Kept in here: loadCrew runs while S is built, above any top-level const
   const finalCrew = () => ['정철', '재원', '상윤', '도희', '희수'].map((name, c) => ({ c, name }));
   const v2 = store.get('crew2', null);
@@ -151,13 +167,30 @@ function loadCrew() { // [{ c: character index, name }], 2–8 people
   store.set('crewFinal', true);
   return finalCrew();
 }
-function crewDefs() { return S.crew.map(m => ({ ...CREW_DEFAULT[m.c], name: m.name || CREW_DEFAULT[m.c].role, idx: m.c })); }
+const FAMILY_LOOK = [
+  { role: '어른 1', emoji: '🧢' }, { role: '어른 2', emoji: '👓' }, { role: '어른 3', emoji: '🚩' }, { role: '어른 4', emoji: '👒', acc: 'none', shirt: '#c65b8a' },
+  { role: '아이 1', emoji: '🐥', kid: true, acc: 'backpack', shirt: '#ffb703' }, { role: '아이 2', emoji: '🐰', kid: true, acc: 'none', shirt: '#fb8fb0' },
+  { role: '아이 3', emoji: '🐻', kid: true, acc: 'cap', cap: '#e0442f', shirt: '#4cb5ae' }, { role: '아이 4', emoji: '🐱', kid: true, acc: 'none', shirt: '#8ecae6' },
+];
+const charOf = (c, city = S.city) => isFamilyCity(city) ? { ...CREW_DEFAULT[c], id: 'fam' + c, ...FAMILY_LOOK[c] } : CREW_DEFAULT[c];
+const isFamily = () => !!C?.app?.family;
+const word = (k, d) => C?.app?.words?.[k] || d;
+const per = () => isFamily() ? '어른' : '1인';
+// who is at a stop: on split days a stop lists its team in `who`; everyone otherwise
+function partyOf(st) { const team = st?.who ? S.crew.filter(m => st.who.includes(m.c)) : S.crew; return team.length ? team : S.crew; }
+function crewDefs(crew = S.crew) { return crew.map(m => { const d = charOf(m.c); return { ...d, name: m.name || d.role, idx: m.c }; }); }
+let shownParty = '';
+function syncParty(st) { // redraw the characters only when the group changes; true when it did
+  const crew = st ? partyOf(st) : S.crew, key = S.city + ':' + crew.map(m => m.c + m.name).join('|');
+  if (key === shownParty) return false;
+  shownParty = key; world.setCrew(crewDefs(crew)); return true;
+}
 const N = () => S.crew.length;
-const taxis = () => Math.ceil(N() / 4);
-const nameOfIdx = i => S.crew.find(m => m.c === i)?.name || CREW_DEFAULT[i]?.role || '';
-const guideDef = () => crewDefs().find(d => d.id === 'guide') || crewDefs()[0];
+const taxis = (leg = null) => leg?.cars || Math.ceil(N() / 4);
+const nameOfIdx = (i, city = S.city) => (crewKey(city) === crewKey(S.city) ? S.crew : loadCrew(city)).find(m => m.c === i)?.name || charOf(i, city)?.role || '';
+const guideDef = () => isFamily() ? { emoji: '🧭', name: C.app.guideName || '길잡이' } : crewDefs().find(d => d.id === 'guide') || crewDefs()[0];
 // research notes were written for six people; say the real headcount when it differs
-const fitN = t => N() === 6 || typeof t !== 'string' ? t : t.replace(/(^|[^\d])6명/g, `$1${N()}명`).replace(/3\+3/g, splitText(N()));
+const fitN = t => isFamily() || N() === 6 || typeof t !== 'string' ? t : t.replace(/(^|[^\d])6명/g, `$1${N()}명`).replace(/3\+3/g, splitText(N()));
 
 // ---------- legs ----------
 const MODE = {
@@ -184,10 +217,10 @@ function legSummary(leg) {
   if (leg.m === 'walk') parts.push(`도보 ${leg.min || '?'}분`);
   else if (leg.m === 'stay') parts.push('바로 옆!');
   else if (['metro', 'jr', 'private'].includes(leg.m)) { const R = ridesOf(leg); parts.push(R.map(r => lineInfo(r.line)?.name || r.line).join(' → '), `${koSta(R[0].line, R[0].from)}→${koSta(R[R.length - 1].line, R[R.length - 1].to)}`, `${leg.min}분`); }
-  else if (leg.m === 'taxi') parts.push(`택시 ${taxis()}대 ${leg.min}분`);
+  else if (leg.m === 'taxi') parts.push(`택시 ${taxis(leg)}대 ${leg.min}분`);
   else if (leg.m === 'pickup') parts.push(`샵 픽업 ${leg.min || ''}분`);
   else parts.push(`${leg.name || M.name}`, leg.min ? `${leg.min >= 60 ? Math.floor(leg.min / 60) + '시간 ' + (leg.min % 60 ? (leg.min % 60) + '분' : '') : leg.min + '분'}` : '');
-  if (leg.fare) parts.push(leg.m === 'taxi' ? `1대 약 ${yen(leg.fare)}` : `1인 ${yen(leg.fare)}`);
+  if (leg.fare) parts.push(leg.m === 'taxi' ? `1대 약 ${yen(leg.fare)}` : `${per()} ${yen(leg.fare)}`);
   return `<span class="ico">${M.ico}</span><span>${parts.filter(Boolean).map((s, i) => i ? esc(s) : `<b>${esc(s)}</b>`).join(' · ')}</span>`;
 }
 function legSteps(leg, from, to) {
@@ -206,7 +239,7 @@ function legSteps(leg, from, to) {
     if (leg.walkOut) steps.push({ i: '🚶', t: `${esc(leg.gate ? leg.gate + ' 출구로 나와 ' : '')}도보 ${leg.walkOut}분` });
     if (leg.note) steps.push({ i: '💡', t: esc(fitN(leg.note)) });
   } else {
-    steps.push({ i: MODE[leg.m]?.ico || '➡️', t: `<b>${esc(leg.name || MODE[leg.m]?.name)}</b> ${esc(leg.fromKo || leg.from || '')}${leg.to ? ' → ' + esc(leg.toKo || leg.to) : ''}`, s: [leg.min ? `${leg.min}분` : '', leg.fare ? (leg.m === 'taxi' ? `1대 약 ${yen(leg.fare)}` : `1인 ${yen(leg.fare)}`) : '', leg.dep ? `${leg.dep} 출발` : '', leg.arr ? `${leg.arr} 도착` : ''].filter(Boolean).join(' · ') });
+    steps.push({ i: MODE[leg.m]?.ico || '➡️', t: `<b>${esc(leg.name || MODE[leg.m]?.name)}</b> ${esc(leg.fromKo || leg.from || '')}${leg.toKo || leg.to ? ' → ' + esc(leg.toKo || leg.to) : ''}`, s: [leg.min ? `${leg.min}분` : '', leg.fare ? (leg.m === 'taxi' ? `1대 약 ${yen(leg.fare)}` : `${per()} ${yen(leg.fare)}`) : '', leg.dep ? `${leg.dep} 출발` : '', leg.arr ? `${leg.arr} 도착` : ''].filter(Boolean).join(' · ') });
     for (const x of leg.then || []) steps.push({ i: x.i || '➡️', t: esc(x.t), s: x.s });
     if (leg.note) steps.push({ i: '💡', t: esc(fitN(leg.note)) });
   }
@@ -233,7 +266,8 @@ function segmentsFor(di, si) {
     }
     if (ok) { if (cur.distanceTo(B) > 25) segs.push({ type: 'walk', pts: [cur, B] }); return segs; }
   }
-  if (leg.m === 'taxi' || leg.m === 'pickup') { const mid = A.clone().lerp(B, 0.5).add(new THREE.Vector3(-(B.z - A.z), 0, B.x - A.x).multiplyScalar(0.12)); return [{ type: 'taxi', pts: [A, mid, B], label: leg.m === 'pickup' ? '🚐 샵 픽업' : `${'🚕'.repeat(taxis())} 택시 ${taxis()}대` }]; }
+  if (leg.m === 'taxi' || leg.m === 'pickup') { const mid = A.clone().lerp(B, 0.5).add(new THREE.Vector3(-(B.z - A.z), 0, B.x - A.x).multiplyScalar(0.12)); return [{ type: 'taxi', pts: [A, mid, B], count: leg.m === 'pickup' ? 1 : taxis(leg), label: leg.m === 'pickup' ? '🚐 샵 픽업' : `${'🚕'.repeat(taxis(leg))} 택시 ${taxis(leg)}대` }]; }
+  if (leg.m === 'bus' && A.distanceTo(B) > 300) { const mid = A.clone().lerp(B, 0.5).add(new THREE.Vector3(-(B.z - A.z), 0, B.x - A.x).multiplyScalar(0.08)); return [{ type: 'bus', pts: [A, mid, B], label: `🚌 ${esc(leg.name || '버스')}` }]; }
   if (leg.m === 'boat') return [{ type: 'boat', pts: [A, B] }];
   if (A.distanceTo(B) < 30) return [];
   return [{ type: 'walk', pts: [A, A.clone().lerp(B, 0.5).add(new THREE.Vector3(1, 0, 1).multiplyScalar(Math.min(40, A.distanceTo(B) * 0.05))), B] }];
@@ -335,6 +369,7 @@ async function showStop({ animateFrom = null } = {}) {
   world.setTime(st.t);
   refreshMarkers(); refreshRoute();
   const pos = posOf(p, rid);
+  syncParty(st);
   if (!animateFrom) { world.clearActivity(); world.setOutfit(st.outfit || 'casual'); world.placeParty(pos, 0); world.setFollow(true); }
   startActivity();
   renderAll();
@@ -345,7 +380,7 @@ function startActivity() {
   const act = (st.act || K.act) === 'dive' && p.cat === 'pool' ? 'pool' : st.act || K.act;
   const pos = posOf(p, regionId);
   world.setOutfit(st.outfit || (act === 'dive' || act === 'pool' ? 'dive' : act === 'tennis' ? 'tennis' : 'casual'));
-  world.activity(act, pos, { emoji: st.e || catOf(p).e, lines: st.lines || LINES_BY_ACT[act] || LINES_BY_ACT.sight, toast: st.toast, rot: st.courtRot, water: st.water ? proj(regionId, st.water[0], st.water[1]) : null });
+  world.activity(act, pos, { emoji: st.e || catOf(p).e, lines: st.lines || C.app?.lines?.[act] || LINES_BY_ACT[act] || LINES_BY_ACT.sight, toast: st.toast, rot: st.courtRot, water: st.water ? proj(regionId, st.water[0], st.water[1]) : null });
   const d = world.members;
   d.forEach(m => m.acc.mug && (m.acc.mug.visible = act === 'drink' || (m.def.acc === 'mug' && m.outfit === 'casual')));
 }
@@ -376,6 +411,8 @@ async function go(delta) {
   const fromR = regionOf(prevPlace), toR = regionOf(to);
   try {
     world.clearActivity();
+    // splitting up: only the team that goes on walks from here; meeting again: the others join on arrival
+    if (partyOf(st).length <= world.members.length && syncParty(st) && regionOf(prevPlace) === regionId) world.placeParty(posOf(prevPlace, regionId), 0);
     world.setOutfit('casual');
     world.setFollow(true);
     renderAll();
@@ -386,20 +423,22 @@ async function go(delta) {
       for (const s of segmentsFor(S.day, S.stop)) {
         if (s.type === 'walk') await world.walk(s.pts, { speed: 380, minDur: 1.2, maxDur: 5 });
         else if (s.type === 'ride') await world.ride(s.pts, { color: s.color, label: s.label, speed: 950, minDur: 1.8, maxDur: 4.5 });
-        else if (s.type === 'taxi') await world.ride(s.pts, { vehicle: 'taxi', label: s.label, speed: 600, count: s.label.startsWith('🚐') ? 1 : taxis() });
+        else if (s.type === 'taxi') await world.ride(s.pts, { vehicle: 'taxi', label: s.label, speed: 600, count: s.count });
+        else if (s.type === 'bus') await world.ride(s.pts, { vehicle: 'bus', label: s.label, speed: 750, maxDur: 5 });
         else if (s.type === 'boat') await world.ride(s.pts, { vehicle: 'boat', label: '🚤', speed: 400 });
         if (myGen !== gen) return;
       }
       refreshMarkers(); refreshRoute();
     }
     if (myGen !== gen) return;
+    if (syncParty(st)) world.placeParty(posOf(to, regionId), 0);
     startActivity();
     world.say(arriveLine(st), world.members[2]);
   } catch (e) {
     console.warn(e);
     if (myGen === gen) { // put the crew back where they were
       S.stop = prevStop; $('#travel').hidden = true;
-      if (regionOf(prevPlace) === regionId) { world.placeParty(posOf(prevPlace, regionId), 0); refreshMarkers(); refreshRoute(); startActivity(); }
+      if (regionOf(prevPlace) === regionId) { syncParty(curStop()); world.placeParty(posOf(prevPlace, regionId), 0); refreshMarkers(); refreshRoute(); startActivity(); }
     }
   } finally { if (myGen === gen) { busy = false; renderAll(); store.set('pos', { city: C.id, day: S.day, stop: S.stop }); } }
 }
@@ -427,7 +466,7 @@ async function arriveAtStop(fromNewDay) { // start of a day: teleport (or plane 
     return;
   }
   await showStop();
-  if (fromNewDay) world.say(`${S.day + 1}일차 시작! 가즈아 🔥`, world.members[0]);
+  if (fromNewDay) world.say(`${S.day + 1}일차 시작! ${word('newDay', '가즈아 🔥')}`, world.members[0]);
 }
 
 async function travel(leg, from, to, fromR, toR, myGen = gen) {
@@ -458,7 +497,7 @@ async function travel(leg, from, to, fromR, toR, myGen = gen) {
       world.members.forEach(m => m.root.visible = false);
       world.focus(sB, 1100, true); world.setFollow(true);
       await world.ride(path.slice().reverse(), { color: leg.color || lineInfo(leg.enter.line)?.color, label: `${MODE[leg.m]?.ico || '🚄'} ${leg.name || ''}`, minDur: 2.4, maxDur: 3.2 });
-      if (!alive()) return;
+      if (stale()) return;
       await world.walk([sB, B], { speed: 300 });
       return;
     }
@@ -478,7 +517,7 @@ function ticket(leg, from, to, { loading = null, auto = true } = {}) {
       <div class="ticket-top" style="background:${leg.color || 'var(--ai)'}"><div class="mode">${M.ico} ${esc(M.name)} · ${esc(leg.dep ? leg.dep + ' 출발' : '이동 중')}</div><h3>${esc(leg.name || M.name)}</h3></div>
       <div class="ticket-route"><div class="st"><small>출발</small>${esc(leg.fromKo || from?.nameKo || leg.from || '')}</div><div style="font-size:22px">➜</div><div class="st"><small>도착</small>${esc(leg.toKo || to?.nameKo || leg.to || '')}</div></div>
       <div class="track"><i></i><b>${M.ico}</b></div>
-      <div class="ticket-info">${dur ? `<span>⏱ ${dur}</span>` : ''}${leg.fare ? `<span>💴 1인 ${yen(leg.fare)} (${won(leg.fare)})</span>` : ''}${leg.arr ? `<span>🛬 ${esc(leg.arr)} 도착</span>` : ''}</div>
+      <div class="ticket-info">${dur ? `<span>⏱ ${dur}</span>` : ''}${leg.fare ? `<span>💴 ${per()} ${yen(leg.fare)} (${won(leg.fare)})</span>` : ''}${leg.arr ? `<span>🛬 ${esc(leg.arr)} 도착</span>` : ''}</div>
       ${leg.note ? `<div class="ticket-tip">💡 ${esc(fitN(leg.note))}</div>` : ''}
       <button class="btn primary" id="ticketGo">도착! ▶</button></div>`;
     el.hidden = false;
@@ -499,7 +538,7 @@ function ticket(leg, from, to, { loading = null, auto = true } = {}) {
 function nightCard(di) {
   return new Promise(res => {
     const el = $('#travel'), next = C.days[di + 1];
-    el.innerHTML = `<div class="ticket"><div class="ticket-top" style="background:#1d2a4d"><div class="mode">🌙 ${di + 1}일차 끝</div><h3>푹 자고 내일 또 달립시다</h3></div>
+    el.innerHTML = `<div class="ticket"><div class="ticket-top" style="background:#1d2a4d"><div class="mode">🌙 ${di + 1}일차 끝</div><h3>${esc(word('night', '푹 자고 내일 또 달립시다'))}</h3></div>
       <div class="ticket-tip" style="padding-top:14px">☀️ <b>${di + 2}일차 · ${esc(next.title)}</b><br>${esc(next.sub || '')}</div>
       <button class="btn primary" id="ticketGo">${di + 2}일차 시작 ▶</button></div>`;
     el.hidden = false;
@@ -512,8 +551,8 @@ async function finishTrip() {
   const st = curStop(), rw = C.regions[regionId]?.runway;
   if (st.act === 'fly' && rw) { busy = true; world.clearActivity(); await world.walk([posOf(stopPlace(), regionId), proj(regionId, ...rw[0])], { speed: 400 }); await world.planeTakeoff(proj(regionId, ...rw[0]), proj(regionId, ...rw[1])); busy = false; }
   const el = $('#travel'), total = tripBudget();
-  el.innerHTML = `<div class="ticket"><div class="ticket-top" style="background:var(--sea)"><div class="mode">✈️ ${esc(C.name)} 원정 완료</div><h3>수고하셨습니다, 형님들!</h3></div>
-    <div class="ticket-tip" style="padding-top:14px">4박 5일 먹방 원정 끝! 예상 경비는 1인 <b>${yen(total)}</b> (${won(total)}) 정도. 항공·숙소는 빼고 계산했어요.</div>
+  el.innerHTML = `<div class="ticket"><div class="ticket-top" style="background:var(--sea)"><div class="mode">✈️ ${esc(C.name)} ${isFamily() ? '여행' : '원정'} 완료</div><h3>${esc(word('doneTitle', '수고하셨습니다, 형님들!'))}</h3></div>
+    <div class="ticket-tip" style="padding-top:14px">${isFamily() ? esc(word('doneText', '')) : `4박 5일 먹방 원정 끝! 예상 경비는 1인 <b>${yen(total)}</b> (${won(total)}) 정도. 항공·숙소는 빼고 계산했어요.`}</div>
     <button class="btn primary" id="ticketGo">처음부터 다시 보기</button></div>`;
   el.hidden = false;
   el.querySelector('#ticketGo').onclick = async () => { el.hidden = true; S.day = 0; S.stop = 0; await arriveAtStop(true); };
@@ -522,7 +561,7 @@ function dayBudget(di) {
   let food = 0, move = 0;
   C.days[di].stops.forEach((st, si) => {
     const p = stopPlace(di, si); if (p?.price) food += (p.price[0] + p.price[1]) / 2 * (st.share ?? 1);
-    if (st.leg?.fare) move += st.leg.m === 'taxi' ? st.leg.fare * taxis() / N() : st.leg.fare;
+    if (st.leg?.fare) move += st.leg.m === 'taxi' ? st.leg.fare * taxis(st.leg) / partyOf(st).length : st.leg.fare;
     if (st.extra) food += st.extra;
   });
   return { food, move, total: food + move };
@@ -570,10 +609,10 @@ function renderBody(keepScroll = false) {
 }
 function renderAll() { renderDays(); renderClock(); renderHead(); renderBody(); renderParty(); if (GPS.fix) { hideArrive(); checkArrival(); } }
 function renderParty() {
-  const defs = crewDefs();
+  const defs = crewDefs(partyOf(curStop()));
   $('#partyDots').innerHTML = defs.map(d => `<i style="background:${d.shirt}" title="${esc(d.name)}"></i>`).join('');
   const st = curStop();
-  $('#partyText').textContent = busy ? `${MODE[st.leg?.m]?.ico || '🚶'} ${short(stopPlace().nameKo)}(으)로 이동 중` : `${st.e || ''} ${st.k} 중 · ${N()}명`;
+  $('#partyText').textContent = busy ? `${MODE[st.leg?.m]?.ico || '🚶'} ${short(stopPlace().nameKo)}(으)로 이동 중` : `${st.e || ''} ${st.k} 중 · ${defs.length}명`;
 }
 
 // indoor/outdoor tag for courts and pools (p.indoor: 'all' | 'some' | 'none', p.courts: court summary)
@@ -583,7 +622,7 @@ const indoorPre = p => INDOOR[p?.indoor] ? INDOOR[p.indoor][1] + ' · ' : '';
 function infoGrid(p) {
   const g6 = { easy: ['easy', `👍 ${N()}명 바로 OK`], reserve: ['reserve', '📞 예약하면 OK'], split: ['split', N() <= 4 ? '🪑 카운터석 위주' : `✂️ ${splitText(N())} 나눠 앉기`] }[p.g6] || null;
   const cells = [
-    ['영업시간', p.hours || '—'], ['가격 (1인)', p.price ? `${priceText(p.price)} · ${won((p.price[0] + p.price[1]) / 2)}` : '—'],
+    ['영업시간', p.hours || '—'], [isFamily() ? '가격 (어른)' : '가격 (1인)', p.price ? (p.price[1] === 0 ? '무료' : `${priceText(p.price)} · ${won((p.price[0] + p.price[1]) / 2)}`) : '—'],
     [`${N()}명 자리`, g6 ? `<span class="g6 ${g6[0]}">${g6[1]}</span>` : '—'], ['결제', p.cash === true ? '💴 현금만' : p.cash === false ? '💳 카드 OK' : '—'],
     ['예약', p.reserve || '—'], ['가까운 역', p.sta || '—'], ['코트', p.courts || '—'],
   ];
@@ -600,7 +639,7 @@ function placeCore(p) {
     ${p.rain ? `<div class="sec"><h3>☔ 비 오면</h3><div class="card"><p>${esc(fitN(p.rain))}</p></div></div>` : ''}
     ${p.booking ? `<div class="sec"><h3>📅 예약 방법</h3><div class="card"><p>${esc(p.booking.how || '')}</p>${p.booking.lang ? `<p class="note">언어: ${esc(p.booking.lang)}${p.booking.lead ? ' · ' + esc(p.booking.lead) : ''}</p>` : ''}${p.booking.url ? `<div class="links" style="margin-top:8px"><a href="${esc(p.booking.url)}" target="_blank" rel="noopener">예약 페이지 열기 ↗</a></div>` : ''}</div></div>` : ''}
     ${p.gear ? `<div class="sec"><h3>🎒 장비</h3><p style="margin:0;font-size:13.5px;color:var(--ink-2)">${esc(p.gear)}</p></div>` : ''}
-    <div class="sec links"><a href="${gmapsSearch(p)}" target="_blank" rel="noopener">📍 구글맵에서 보기</a><a href="${gmapsDir(p)}" target="_blank" rel="noopener">🧭 여기로 길찾기</a>${realViewLinks(p)}${p.nameJa && CAT[p.cat]?.g !== 'see' ? `<a href="https://tabelog.com/rstLst/?sw=${encodeURIComponent(p.nameJa)}" target="_blank" rel="noopener">⭐ 타베로그 리뷰</a>` : ''}</div>`;
+    <div class="sec links"><a href="${gmapsSearch(p)}" target="_blank" rel="noopener">📍 구글맵에서 보기</a><a href="${gmapsDir(p)}" target="_blank" rel="noopener">🧭 여기로 길찾기</a>${realViewLinks(p)}${p.nameJa && CAT[p.cat]?.g !== 'see' && !['shop', 'sportshop'].includes(p.cat) ? `<a href="https://tabelog.com/rstLst/?sw=${encodeURIComponent(p.nameJa)}" target="_blank" rel="noopener">⭐ 타베로그 리뷰</a>` : ''}</div>`;
 }
 // ---------- doubles rotation & scoreboard (tennis stops) ----------
 // One court, everyone plays: 4 on court, the rest sit out in turn, partners rotate so nobody is stuck with the same pair.
@@ -651,7 +690,7 @@ function hereHTML() {
   const allOpts = swapped ? [place(st.p), ...alts.filter(a => a.id !== mainId)] : alts;
   const dd = tripDate(S.day);
   const warnHTML = closedOn(p, dd) ? `<div class="sec card warn-card"><h4>⚠️ ${fmtDate(dd)}은 휴무일이에요</h4><p>아래 '근처 다른 선택지'에서 다른 집으로 바꾸세요.</p></div>` : '';
-  const rainHTML = (!C.days[S.day].isRain && st.k === '다이빙') || (C.days[S.day].isRain && S.stop === 0) ? `<div class="sec">${rainCard(S.day)}</div>` : '';
+  const rainHTML = (!C.days[S.day].isRain && st.k === '다이빙') || (C.days[S.day].isRain && S.stop === 0) || (dryOf(S.day).rain?.ui && (S.stop === 0 || st.who)) ? `<div class="sec">${rainCard(S.day)}</div>` : '';
   return `${warnHTML}${rainHTML}
     ${st.say && swapped ? `<p class="note sec">🔁 원래 추천(${esc(place(st.p)?.nameKo || '')}) 대신 고른 곳이에요. 이 곳 정보는 아래 카드를 보세요.</p>` : ''}
     ${st.say && !swapped ? `<div class="sec guide"><div class="face" aria-hidden="true">${guideDef().emoji}</div><div class="bubble"><b>${esc(guideDef().name)}</b> ${esc(fitN(st.say))}</div></div>` : ''}
@@ -659,7 +698,7 @@ function hereHTML() {
     ${st.k === '테니스' ? leagueHTML() : ''}
     ${journalStrip(p)}
     <div class="sec">${placeCore(p)}</div>
-    ${p.cat === 'hotel' ? hotelHTML(p) : ''}
+    ${p.cat === 'hotel' && !isFamily() ? hotelHTML(p) : ''}
     ${allOpts.length ? `<div class="sec"><h3>🔁 근처 다른 선택지</h3>${allOpts.map(a => altRow(a, p)).join('')}${swapped ? `<button class="small-btn swap" data-unswap="1">원래 추천으로 되돌리기</button>` : ''}</div>` : ''}`;
 }
 function altRow(a, from) {
@@ -686,7 +725,7 @@ function planHTML() {
   return `${rainCard(S.day, 'margin:0 0 10px')}<div class="tripdate"><label for="tripStart">🗓️ 출발일</label><input type="date" id="tripStart" value="${start}"><span class="note">${start ? '요일별 휴무를 체크해 드려요' : '날짜를 넣으면 휴무일을 체크해 드려요'}</span></div>${flightWarn}
     ${closedCount ? `<div class="card warn-card" style="margin-top:8px"><p>⚠️ 이날 휴무인 곳이 ${closedCount}곳 있어요. 빨간 표시를 눌러 대안으로 바꾸세요.</p></div>` : ''}
     <div class="day-hero" style="margin-top:12px"><span class="eyebrow">${S.day + 1}일차${dd ? ' · ' + fmtDate(dd) : ''}</span><h2>${esc(d.title)}</h2><p>${esc(d.sub || '')}</p>
-    <div class="budget"><span>🍽️ 먹고 마시고 ${yen(b.food)}</span><span>🚃 교통 ${yen(b.move)}</span><span>💰 1인 약 ${won(b.total)}</span></div></div>
+    ${isFamily() ? '' : `<div class="budget"><span>🍽️ 먹고 마시고 ${yen(b.food)}</span><span>🚃 교통 ${yen(b.move)}</span><span>💰 1인 약 ${won(b.total)}</span></div>`}</div>
     <ol class="tl">${d.stops.map((st, si) => {
       const p = stopPlace(S.day, si), K = kindOf(st);
       return `<li class="${si < S.stop ? 'done' : ''}">${si && st.leg ? `<div class="mv">${legSummary(legOf(S.day, si)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')}</div>` : ''}
@@ -712,30 +751,32 @@ function nearHTML() {
     ${list.length ? list.slice(0, 40).map(({ p, m, open }) => `<button class="alt" data-place="${p.id}"><span class="e">${catOf(p).e}</span><span><span class="nm">${esc(p.nameKo)}</span><span class="ds" style="display:block">${open === true ? '🟢 영업중 · ' : open === false ? '⚪ 영업 전/후 · ' : ''}${esc(indoorPre(p) + (p.desc || p.area || ''))}</span></span><span class="dist">🚶 ${m > 2500 ? (m / 1000).toFixed(1) + 'km' : walkMin(m) + '분'}<br>${p.price ? priceText(p.price) : ''}</span></button>`).join('') : `<p class="note">조건에 맞는 곳이 없어요. 필터를 바꿔 보세요.</p>`}
     <p class="note" style="margin-top:12px">거리는 직선거리 기준 도보 추정이에요. 실제 길은 🧭 길찾기로 확인하세요.</p>`;
 }
+const phraseList = () => C.tips?.phrases || phrasesFor(N());
+const checksKey = () => C.tips?.checklistKey ? 'checks:' + C.tips.checklistKey : 'checks';
 function tipsHTML() {
   const T = C.tips || {};
   const sec = (title, inner) => `<div class="sec"><h3>${title}</h3>${inner}</div>`;
   const ul = arr => `<div class="card"><ul>${arr.map(x => `<li>${esc(fitN(x))}</li>`).join('')}</ul></div>`;
-  const checks = store.get('checks', {});
+  const checks = store.get(checksKey(), {});
   return [
     installHTML(),
-    T.calendar?.length ? sec('📅 예약 달력 (11/9 출발 기준)', ul(T.calendar)) : '',
+    T.calendar?.length ? sec(T.calendarTitle || '📅 예약 달력 (11/9 출발 기준)', ul(T.calendar)) : '',
     T.season?.length ? sec(T.seasonTitle || '🍂 11월 날씨·계절', ul(T.season)) : '',
     T.flight ? sec('✈️ 항공편', `<div class="card"><h4>${esc(T.flight.title)}</h4><ul>${T.flight.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`) : '',
-    sec('💰 총무 계산기', `<div class="card calc"><label for="calcYen">총액 (엔)<input id="calcYen" inputmode="numeric" value="${store.get('calcYen', 18000)}"></label><label for="calcN">인원<input id="calcN" inputmode="numeric" value="${N()}"></label><label for="calcRate">100엔 = 원<input id="calcRate" inputmode="decimal" value="${(krwRate() * 100).toFixed(1)}"></label><span></span><output id="calcOut"></output></div>`),
+    sec(isFamily() ? '💰 나눠 내기 계산기' : '💰 총무 계산기', `<div class="card calc"><label for="calcYen">총액 (엔)<input id="calcYen" inputmode="numeric" value="${store.get('calcYen', 18000)}"></label><label for="calcN">인원<input id="calcN" inputmode="numeric" value="${N()}"></label><label for="calcRate">100엔 = 원<input id="calcRate" inputmode="decimal" value="${(krwRate() * 100).toFixed(1)}"></label><span></span><output id="calcOut"></output></div>`),
     T.transit ? sec('🚃 교통카드 · 패스', ul(T.transit)) : '',
-    sec(`👥 ${N()}명 여행 꿀팁`, ul(groupTips(N()))),
-    sec('🗣️ 일본어 한마디 (화면 보여주기)', `<div class="card">${phrasesFor(N()).map((p, i) => `<div class="phrase"><span class="ko">${esc(p.ko)}</span><span class="jp">${esc(p.jp)}</span><span class="rd">${esc(p.rd)}</span><button class="small-btn" data-copy="${i}">복사</button></div>`).join('')}</div>`),
+    sec(`👥 ${N()}명 여행 꿀팁`, ul(T.group || groupTips(N()))),
+    sec('🗣️ 일본어 한마디 (화면 보여주기)', `<div class="card">${phraseList().map((p, i) => `<div class="phrase"><span class="ko">${esc(p.ko)}</span><span class="jp">${esc(p.jp)}</span><span class="rd">${esc(p.rd)}</span><button class="small-btn" data-copy="${i}">복사</button></div>`).join('')}</div>`),
     T.diving ? sec('🤿 프리다이빙 안전·규칙', ul(T.diving)) : '',
     T.tennis ? sec('🎾 테니스 예약', ul(T.tennis)) : '',
     T.tennisPrep?.length ? sec('✅ 테니스 출발 전 할 일', ul(T.tennisPrep)) : '',
     T.tennisEvents?.length ? sec('🏆 프로 대회 관람 (날짜가 맞으면)', ul(T.tennisEvents)) : '',
-    sec('⚠️ 2026년 바뀐 것들', ul(T.changes || [])),
+    sec(T.changesTitle || '⚠️ 2026년 바뀐 것들', ul(T.changes || [])),
     T.general ? sec('🇯🇵 일본 기본 상식', ul(T.general)) : '',
     T.money ? sec('💴 환전 · 카드 · 현금', ul(T.money)) : '',
-    sec('🧳 준비물 체크', `<div class="card">${CHECKLIST.map((c, i) => `<label class="check"><input type="checkbox" id="chk${i}" data-check="${i}" ${checks[i] ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div>`),
+    sec('🧳 준비물 체크', `<div class="card">${(T.checklist || CHECKLIST).map((c, i) => `<label class="check"><input type="checkbox" id="chk${i}" data-check="${i}" ${checks[i] ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div>`),
     T.emergency ? sec('🚨 비상연락', ul(T.emergency)) : '',
-    `<p class="fine">지도 데이터 © OpenStreetMap 기여자 (ODbL). 영업시간·가격은 2026년 9월 조사 기준이라 바뀔 수 있어요. 가기 전에 구글맵에서 한 번 더 확인하세요.</p>`,
+    `<p class="fine">지도 데이터 © OpenStreetMap 기여자 (ODbL). ${T.asOf || '영업시간·가격은 2026년 9월 조사 기준'}이라 바뀔 수 있어요. 가기 전에 구글맵에서 한 번 더 확인하세요.</p>`,
   ].join('');
 }
 function updateCalc() {
@@ -786,13 +827,13 @@ function bindUI() {
     if (onInstallClick(q)) return;
     if ((b = q('[data-hotelpin]'))) { if (JR.picking) cancelPick(); S.pinHotel = true; setHereMode(true); toast('지도에서 숙소 위치를 탭하세요 🏨'); return; }
     if ((b = q('[data-hotelreset]'))) { store.set('hotel:' + C.id, null); const p = C.places[hotelId()]; if (p?._orig) Object.assign(p, p._orig); toast('예시 위치로 되돌렸어요'); showStop(); return; }
-    if ((b = q('[data-copy]'))) { const p = phrasesFor(N())[+b.dataset.copy]; navigator.clipboard?.writeText(p.jp).then(() => toast('복사했어요 📋'), () => toast(p.jp)); return; }
+    if ((b = q('[data-copy]'))) { const p = phraseList()[+b.dataset.copy]; navigator.clipboard?.writeText(p.jp).then(() => toast('복사했어요 📋'), () => toast(p.jp)); return; }
   });
   $('#sheetBody').addEventListener('input', e => { if (e.target.closest('.calc') && $('#calcYen')) updateCalc(); });
   $('#sheetBody').addEventListener('change', e => {
     if (e.target.id === 'hotelName') { const h = store.get('hotel:' + C.id, {}) || {}; h.name = e.target.value.trim(); store.set('hotel:' + C.id, h); applyHotel(); renderHead(); toast('숙소 이름 저장! 길찾기에 반영돼요'); return; }
     if (e.target.id === 'tripStart') { store.set('start:' + C.id, e.target.value || null); renderDays(); renderBody(); } });
-  $('#sheetBody').addEventListener('change', e => { const c = e.target.closest('[data-check]'); if (c) { const k = store.get('checks', {}); k[c.dataset.check] = c.checked; store.set('checks', k); } });
+  $('#sheetBody').addEventListener('change', e => { const c = e.target.closest('[data-check]'); if (c) { const k = store.get(checksKey(), {}); k[c.dataset.check] = c.checked; store.set(checksKey(), k); } });
   const obs = new MutationObserver(() => { if ($('#calcOut') && !$('#calcOut').textContent) updateCalc(); });
   obs.observe($('#sheetBody'), { childList: true });
   $('#followBtn').onclick = () => { const on = !world.follow; world.setFollow(on); setFollowBtn(on); };
@@ -1062,7 +1103,7 @@ function openRecorder() {
   const el = $('#jModal');
   el.innerHTML = `<div class="modal jrec" role="dialog" aria-label="기록 남기기">
     <h2 class="j-title">📸 여기서 한 장!</h2>
-    <p class="note">사진·메모에 위치, 시간, 가게 이름이 같이 저장돼요. ${SH.client ? `👥 공유 앨범에 올라가서 ${N()}명이 같이 봐요.` : '이 폰에만 보관돼요.'}</p>
+    <p class="note">사진·메모에 위치, 시간, 가게 이름이 같이 저장돼요. ${SH.client && !isFamily() ? `👥 공유 앨범에 올라가서 ${N()}명이 같이 봐요.` : '이 폰에만 보관돼요.'}</p>
     <div class="rec-btns">
       <button class="btn primary" data-rec="cam">📷 사진 찍기</button>
       <p class="note" style="margin:0">앱에서 찍은 사진은 폰 사진앱에 자동 저장이 안 돼요. 나중에 📤 공유 → '이미지 저장'으로 옮겨 두세요.</p>
@@ -1215,7 +1256,7 @@ async function shareDay(day, btn) { // two taps: prepare (reads the photos), the
     if (b) files.push(new File([b], `mokbang6-d${day + 1}-${files.length + 1}.jpg`, { type: 'image/jpeg' }));
   }
   const batches = []; for (let i = 0; i < files.length; i += 10) batches.push(files.slice(i, i + 10));
-  JR.prepared = { day, batches, i: 0, text: `🍜 먹방원정대 ${day + 1}일차\n\n` + shareText(list) };
+  JR.prepared = { day, batches, i: 0, text: `${isFamily() ? '🧳 후쿠오카' : '🍜 먹방원정대'} ${day + 1}일차\n\n` + shareText(list) };
   btn.textContent = shareLabel(JR.prepared);
 }
 async function onJournalClick(e) {
@@ -1274,7 +1315,7 @@ function journalStrip(p) {
     ${list.length ? `<div class="album-grid">${list.slice(-6).map(albumItem).join('')}</div>` : ''}</div>`;
 }
 const stars = e => Math.max(0, Math.min(5, Math.round(+e.rating) || 0));
-function whoOf(e) { const d = CREW_DEFAULT[e.who] || null; if (!d) return null; return { emoji: d.emoji, name: e.remote ? (e.whoName || d.role) : nameOfIdx(e.who) }; }
+function whoOf(e) { const d = CREW_DEFAULT[e.who] ? charOf(e.who, e.city) : null; if (!d) return null; return { emoji: d.emoji, name: e.remote ? (e.whoName || d.role) : nameOfIdx(e.who, e.city) }; }
 function albumDay(e) {
   const fb = Number.isInteger(e.day) && e.day >= 0 && e.day < C.days.length ? e.day : 0;
   const d0 = tripDate(0); if (!d0) return fb;
@@ -1291,7 +1332,7 @@ function albumHTML() {
   const head = shareCardHTML() + `<div class="day-hero"><h2>📸 우리 여행 기록</h2><p>사진 ${photos}장 · 메모 ${mine.length - photos}개 · 걸은 길 ${walkedKm().toFixed(1)}km</p>
     <button class="btn primary" style="height:44px;font-size:16px;margin-top:8px" data-rec-open="1">📸 사진·메모 남기기</button>
     <div class="links" style="margin-top:8px"><button class="small-btn" data-track-toggle="1">👣 발자취 ${JR.showTrack ? '숨기기' : '보기'}</button>${JR.track.length ? '<button class="small-btn" data-track-clear="1">발자취 지우기</button>' : ''}</div>
-    <p class="note">📡 GPS를 켜 두면 걸은 길이 지도에 파란 점선으로 남아요. ${SH.client ? '사진은 공유 앨범에도 올라가요. 폰 사진앱에 남기려면 📤 공유 → 이미지 저장.' : '사진은 이 폰에만 저장되니 📤 공유로 단톡방이나 사진앱에도 옮겨 두세요.'}${isPWA() && !isStandalone() ? (mine.length ? ' 앱으로 설치해도 지금까지 기록은 옮겨지지 않아요 — 설치 전에 날짜별 📤 공유로 사진앱에 저장해 두세요.' : ' 홈 화면에 앱으로 먼저 설치하고 기록을 시작하면 사진이 더 안전하게 보관돼요.') : ''}</p></div>`;
+    <p class="note">📡 GPS를 켜 두면 걸은 길이 지도에 파란 점선으로 남아요. ${SH.client && !isFamily() ? '사진은 공유 앨범에도 올라가요. 폰 사진앱에 남기려면 📤 공유 → 이미지 저장.' : '사진은 이 폰에만 저장되니 📤 공유로 단톡방이나 사진앱에도 옮겨 두세요.'}${isPWA() && !isStandalone() ? (mine.length ? ' 앱으로 설치해도 지금까지 기록은 옮겨지지 않아요 — 설치 전에 날짜별 📤 공유로 사진앱에 저장해 두세요.' : ' 홈 화면에 앱으로 먼저 설치하고 기록을 시작하면 사진이 더 안전하게 보관돼요.') : ''}</p></div>`;
   if (!mine.length) return head + '<div class="card"><p>아직 기록이 없어요. 지도 오른쪽 빨간 📸 버튼으로 첫 사진을 남겨 보세요!</p></div>';
   const groups = new Map();
   for (const e of mine) { const d = albumDay(e); if (!groups.has(d)) groups.set(d, []); groups.get(d).push(e); }
@@ -1304,12 +1345,15 @@ function albumHTML() {
 const SH = { client: null, device: null, syncing: false, lastSync: store.get('shareSync', 0), err: null, tomb: store.get('tomb', []), timer: null };
 SH.device = store.get('device', null) || (() => { const d = 'd' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); store.set('device', d); return d; })();
 { const s = store.get('share', null); if (s?.token) SH.client = new ShareClient(s.token); }
+// family-trip records stay on this phone: the shared album belongs to the friends' trip
+const inFukuoka = e => e.lat != null && e.lat > 33.4 && e.lat < 33.85 && e.lng > 130.1 && e.lng < 130.7;
+const shareable = e => !!e && !isFamilyCity(e.city) && !inFukuoka(e);
 const shareAllowed = () => isPWA() && JR.ok; // the Claude viewer blocks calls to GitHub
 const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
 function scheduleSync(ms = 1500) { if (!SH.client) return; clearTimeout(SH.timer); SH.timer = setTimeout(() => syncShare(), ms); }
 function metaOf(e) {
   const { id, t, city, day, stop, lat, lng, acc, src, placeId, placeName, memo, rating, who, photo, owner } = e;
-  return { v: 1, id, t, city, day, stop, lat, lng, acc, src, placeId, placeName, memo, rating, who, whoName: nameOfIdx(who), photo, owner: owner || SH.device };
+  return { v: 1, id, t, city, day, stop, lat, lng, acc, src, placeId, placeName, memo, rating, who, whoName: nameOfIdx(who, city), photo, owner: owner || SH.device };
 }
 const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
 const num = v => typeof v === 'number' && isFinite(v) ? v : null;
@@ -1373,7 +1417,7 @@ async function syncShare({ quiet = true } = {}) {
       JR.entries = JR.entries.filter(x => x !== e); changed = true;
     }
     // 4) upload my new/edited records (photos first, the record last, so friends never see a record without its photo)
-    for (const e of JR.entries.filter(x => !x.remote && x.sync !== 'done')) {
+    for (const e of JR.entries.filter(x => !x.remote && x.sync !== 'done' && shareable(x))) {
       if (!alive()) return;
       if (e.photo && (e.sync == null || e.sync === 'new')) { // records made before sharing have no sync state yet
         const thumb = await J.getBlob(e.id, 'thumb').catch(() => null), full = await J.getBlob(e.id, 'full').catch(() => null);
@@ -1410,10 +1454,11 @@ async function syncShare({ quiet = true } = {}) {
 }
 function shareRefresh(changed = false) { if (C && (S.tab === 'album' || (changed && S.tab === 'here'))) renderBody(true); }
 function shareCardHTML() {
+  if (isFamily()) return `<div class="card share-card"><h4>🔒 이 폰에만 저장돼요</h4><p>후쿠오카에서 남긴 사진과 메모는 친구들 공유 앨범에 올라가지 않아요. 가족에게는 📤 공유 버튼으로 보내 주세요.</p></div>`;
   if (!shareAllowed()) return isPWA() ? '' : `<div class="card share-card"><h4>👥 원정대 공유 앨범</h4><p>공유 앨범은 설치형 앱(깃허브 주소)에서만 돼요: <b>yjc20170201-sudo.github.io/mokbang6</b></p></div>`;
   if (!SH.client) return `<div class="card share-card"><h4>👥 원정대 공유 앨범</h4><p>모두가 찍은 사진이 한 앨범과 지도에 모여요. 방장이 한 번 만들고, 나머지는 카톡으로 받은 초대 링크를 누르면 바로 들어와요.${isStandalone() ? ' 설치한 앱에서는: 카톡에서 초대 링크를 길게 눌러 복사 → 아래 <b>📋 초대 링크 붙여넣기</b>.' : ''}</p>
     <div class="links" style="margin-top:8px">${isStandalone() ? '<button class="small-btn" data-share-paste="1">📋 초대 링크 붙여넣기</button>' : ''}<button class="small-btn" data-share-join="1">🔑 초대받았어요</button><button class="small-btn" data-share-create="1">👑 방장: 공유 앨범 만들기</button></div></div>`;
-  const pending = JR.entries.filter(e => !e.remote && e.sync !== 'done').length, friends = JR.entries.filter(e => e.remote).length;
+  const pending = JR.entries.filter(e => !e.remote && e.sync !== 'done' && shareable(e)).length, friends = JR.entries.filter(e => e.remote).length;
   const authBad = shareAuthBad();
   const status = SH.syncing ? '🔄 동기화 중…' : authBad ? '🔑 토큰이 만료됐거나 권한이 없어요' : SH.err?.rateLimited ? '⏸️ GitHub 요청 한도 — 잠시 후 자동 재개' : SH.err ? '⚠️ 동기화 실패 (연결 확인)' : SH.lastSync ? `✅ ${ago(SH.lastSync)} 동기화` : '⏳ 첫 동기화 전';
   const iosTab = !isStandalone() && guide().key.startsWith('ios'); // iPhone keeps Safari and the home-screen app apart
@@ -1658,26 +1703,32 @@ function hotelHTML(p) {
 
 // ---------- intro ----------
 function openIntro(first = false) {
-  const el = $('#intro'); const defs = crewDefs();
+  const el = $('#intro');
   el.innerHTML = `<div class="modal" role="dialog" aria-labelledby="introTitle">
-    <span class="eyebrow">제주 → 일본 · 4박 5일 · 40대 <span id="crewCount">${N()}</span>인</span>
-    <h1 class="intro-title" id="introTitle"><span id="crewCount2">${N()}</span>인 <em>먹방</em>원정대</h1>
-    <p class="lede">아침 밥부터 마지막 해장 라멘까지, 원정대가 3D 지도 위를 걸으며 맛집·이동법·술집을 안내해요. 테니스 이틀 포함.</p>
+    <span class="eyebrow" id="introEyebrow"></span>
+    <h1 class="intro-title" id="introTitle"></h1>
+    <p class="lede" id="introLede"></p>
     <div class="city-pick">
-      ${['osaka', 'tokyo'].map(id => { const m = CITY_META[id]; return `<button class="city-card" data-city="${id}" aria-pressed="${S.city === id}"><span class="nm">${m.emoji} ${m.name}</span><ul>${m.points.map(x => `<li>${esc(x)}</li>`).join('')}</ul></button>`; }).join('')}
+      ${['fukuoka', 'osaka', 'tokyo'].map(id => { const m = CITY_META[id]; return `<button class="city-card${id === 'fukuoka' ? ' wide' : ''}" data-city="${id}" aria-pressed="${S.city === id}"><span class="nm">${m.emoji} ${m.name}</span><ul>${m.points.map(x => `<li>${esc(x)}</li>`).join('')}</ul></button>`; }).join('')}
     </div>
     <div id="crewEd"></div>
     <button class="btn primary intro-go" id="introGo">${first ? '✈️ 출발!' : '이대로 보기'}</button>
     <p class="fine">이름을 바꾸거나 ✕로 빼고, ＋로 더할 수 있어요 (2~8명). 저장은 이 폰에만 돼요. 첫날 비행기 착륙부터 보여줘요.</p>
   </div>`;
   el.hidden = false;
-  const draft = S.crew.map(x => ({ ...x }));
+  el.dataset.pick = S.city || 'fukuoka';
+  // each trip keeps its own crew; edits made before switching cards are kept while this window is open
+  const drafts = {}, draftFor = city => drafts[crewKey(city)] ||= (S.city && crewKey(S.city) === crewKey(city) ? S.crew : loadCrew(city)).map(x => ({ ...x }));
+  let draft = draftFor(el.dataset.pick);
   const readCrew = () => el.querySelectorAll('[data-crew]').forEach(i => { draft[+i.dataset.crew].name = i.value; });
   const drawCrew = () => {
-    el.querySelector('#crewEd').innerHTML = `<div class="crew-head"><h3>원정대 ${draft.length}명</h3><span class="note">이름 바꾸기 · ✕ 빼기 · ＋ 더하기</span></div>
-      <div class="crew">${draft.map((x, i) => { const d = CREW_DEFAULT[x.c]; return `<div class="crew-m"><span class="av" style="background:${d.shirt}">${d.emoji}</span><input id="crew${x.c}" data-crew="${i}" value="${esc(x.name || d.role)}" maxlength="8" aria-label="${d.role} 이름">${draft.length > 2 ? `<button type="button" class="crew-x" data-crew-del="${i}" aria-label="${esc(x.name || d.role)} 빼기">✕</button>` : ''}</div>`; }).join('')}
+    el.querySelector('#crewEd').innerHTML = `<div class="crew-head"><h3>${isFamilyCity(el.dataset.pick) ? '가족' : '원정대'} ${draft.length}명</h3><span class="note">이름 바꾸기 · ✕ 빼기 · ＋ 더하기</span></div>
+      <div class="crew">${draft.map((x, i) => { const d = charOf(x.c, el.dataset.pick); return `<div class="crew-m"><span class="av" style="background:${d.shirt}">${d.emoji}</span><input id="crew${x.c}" data-crew="${i}" value="${esc(x.name || d.role)}" maxlength="8" aria-label="${d.role} 이름">${draft.length > 2 ? `<button type="button" class="crew-x" data-crew-del="${i}" aria-label="${esc(x.name || d.role)} 빼기">✕</button>` : ''}</div>`; }).join('')}
       ${draft.length < 8 ? '<button type="button" class="crew-add" data-crew-add="1">＋<br>한 명 추가</button>' : ''}</div>`;
-    el.querySelector('#crewCount').textContent = draft.length; el.querySelector('#crewCount2').textContent = draft.length;
+    const fam = isFamilyCity(el.dataset.pick), n = draft.length;
+    el.querySelector('#introEyebrow').textContent = fam ? `제주 → 후쿠오카 · 4박 5일 · 가족 ${n}명` : `제주 → 일본 · 4박 5일 · 40대 ${n}인`;
+    el.querySelector('#introTitle').innerHTML = fam ? `${n}인 <em>가족</em> 여행` : `${n}인 <em>먹방</em>원정대`;
+    el.querySelector('#introLede').textContent = fam ? '도착부터 귀국까지 3D 지도 위를 걸으며 시간표와 가는 법을 안내해요. 두 팀으로 나뉘는 날은 팀별로 볼 수 있어요.' : '아침 밥부터 마지막 해장 라멘까지, 원정대가 3D 지도 위를 걸으며 맛집·이동법·술집을 안내해요. 테니스 이틀 포함.';
   };
   drawCrew();
   el.querySelector('#crewEd').onclick = e => {
@@ -1688,24 +1739,26 @@ function openIntro(first = false) {
     if (add && draft.length < 8) { const free = CREW_DEFAULT.findIndex((_, c) => !draft.some(x => x.c === c)); if (free >= 0) draft.push({ c: free, name: '' }); }
     drawCrew();
   };
-  el.querySelectorAll('[data-city]').forEach(b => b.onclick = () => { el.querySelectorAll('[data-city]').forEach(x => x.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); el.dataset.pick = b.dataset.city; });
-  el.dataset.pick = S.city || 'osaka';
+  el.querySelectorAll('[data-city]').forEach(b => b.onclick = () => { el.querySelectorAll('[data-city]').forEach(x => x.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); readCrew(); el.dataset.pick = b.dataset.city; draft = draftFor(b.dataset.city); drawCrew(); });
   el.querySelector(`[data-city="${el.dataset.pick}"]`).setAttribute('aria-pressed', 'true');
   el.querySelector('#introGo').onclick = async () => {
-    readCrew(); S.crew = draft.map(x => ({ c: x.c, name: x.name.trim() })); store.set('crew2', S.crew); store.set('crewFinal', true);
-    if (!S.crew.some(x => x.c === JR.who)) { JR.who = S.crew[0].c; store.set('who', JR.who); }
-    el.hidden = true;
+    readCrew();
     const pick = el.dataset.pick;
-    world.setCrew(crewDefs());
+    // a name left at the default role is stored blank, so it still follows the role
+    const crew = draft.map(x => { const name = x.name.trim(); return { c: x.c, name: isFamilyCity(pick) && name === charOf(x.c, pick).role ? '' : name }; });
+    store.set(crewKey(pick), crew); if (!isFamilyCity(pick)) store.set('crewFinal', true);
+    el.hidden = true;
     if (pick !== S.city || !C) { await loadCity(pick, true); }
-    else { renderAll(); startActivity(); }
+    else { S.crew = crew; fixAuthor(); if (syncParty(curStop())) world.placeParty(posOf(stopPlace(), regionId), 0); renderAll(); startActivity(); }
   };
 }
 const CITY_META = {
+  fukuoka: { emoji: '🧳', name: '후쿠오카 가족여행', points: ['1/5(화)~9(토) · 어른 4, 아이 4 · 제주 직항', '팀랩 · 키자니아 · 돌고래 쇼 · 캐널시티', '명품과 중고명품 쇼핑', '두 팀으로 나뉘는 날은 팀별 일정'] },
   osaka: { emoji: '🐙', name: '오사카', points: ['11/9(월)~13(금) 확정 · 5명 · 제주 직항', '테니스 두 번 (실내 코트)', '쿠시카츠·오코노미야키·고베규', '실제 여행 약 3.5일'] },
   tokyo: { emoji: '🗼', name: '도쿄', points: ['대한항공 직항 (겨울 주 5회)', '테니스 두 번 (시오미 하드·모리시타 옴니)', '츠키지·몬자·골든가이', '규모 크고 이동 많음'] },
 };
 
+function fixAuthor() { const w = store.get('who', 0); JR.who = S.crew.some(x => x.c === w) ? w : S.crew[0].c; } // the saved author may not be on this trip
 async function loadCity(id, fresh) {
   gen++; busy = false;
   $('#travel').hidden = true;
@@ -1716,6 +1769,7 @@ async function loadCity(id, fresh) {
   applyRain();
   applyHotel();
   S.city = id; store.set('city', id);
+  S.crew = loadCrew(id); fixAuthor(); syncParty(null);
   regionId = null;
   const saved = store.get('pos', null);
   if (!fresh && saved && saved.city === id && C.days[saved.day]?.stops[saved.stop]) { S.day = saved.day; S.stop = saved.stop; }
@@ -1736,8 +1790,11 @@ async function loadCity(id, fresh) {
   const th = store.get('theme', null); if (th) document.documentElement.setAttribute('data-theme', th);
   world = new World($('#gl'), $('#labels'), Q);
   window.__trip = { world, S, get C() { return C; }, jump: (d, s) => jumpTo(d, s), next: () => go(1), city: id => loadCity(id, false) };
-  world.setCrew(crewDefs());
+  syncParty(null);
   bindUI();
+  // …/?trip=fukuoka opens that trip directly
+  const trip = (location.search + location.hash).match(/[?&#]trip=(\w+)/)?.[1], linked = CITY_LOADERS[trip] ? trip : null;
+  if (linked) { history.replaceState(null, '', location.pathname); if (linked !== S.city) S.city = linked; }
   maybeInstallGuide();
   if ('serviceWorker' in navigator && isPWA()) setupSW();
   journalInit().then(() => {

@@ -12,6 +12,7 @@ export const CAT = {
   pool: { e: '🏊', n: '다이빙풀', g: 'see' }, tennis: { e: '🎾', n: '테니스', g: 'see' }, hotel: { e: '🏨', n: '숙소', g: 'see' },
   station: { e: '🚉', n: '역', g: 'see' }, airport: { e: '✈️', n: '공항', g: 'see' }, shop: { e: '🛍️', n: '쇼핑', g: 'shop' },
   brewery: { e: '🍶', n: '양조장', g: 'see' }, foodcourt: { e: '🍱', n: '푸드코트', g: 'food' }, sportshop: { e: '🎾', n: '테니스 용품', g: 'shop' },
+  nabe: { e: '🍲', n: '전골', g: 'food' }, kids: { e: '🎠', n: '아이들', g: 'see' }, clinic: { e: '🏥', n: '병원', g: 'see' },
 };
 
 export const KIND = {
@@ -32,6 +33,7 @@ export const KIND = {
   '숙소': { act: 'sleep', cls: 'k-move', color: '#1f3a5f', hello: '짐 풀자~' },
   '공항': { act: 'fly', cls: 'k-move', color: '#1f3a5f', hello: '공항 도착 ✈️' },
   '이동': { act: 'sight', cls: 'k-move', color: '#1f3a5f', hello: '이동 중' },
+  '볼일': { act: 'sight', cls: 'k-move', color: '#1f3a5f', hello: '도착!' },
 };
 
 export const LINES_BY_ACT = {

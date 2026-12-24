@@ -2,10 +2,11 @@
 // Each version is an exact snapshot: every shipped file is precached (bypassing the HTTP cache) under a
 // cache named by the content hash, and served cache-first. Updates arrive only as a new sw.js; the page
 // shows an "업데이트" button that tells the waiting worker to take over, then reloads once.
-const VERSION = 'ea54e14712';
+const VERSION = 'f4d6aa385c';
 const CACHE = 'mokbang6-' + VERSION;
 const CORE = [
   "./",
+  "./geo/fukuoka.json",
   "./geo/izu.json",
   "./geo/kix.json",
   "./geo/kobe.json",
@@ -13,6 +14,7 @@ const CORE = [
   "./geo/osaka.json",
   "./geo/shirahama.json",
   "./geo/tokyo.json",
+  "./geo/uminonaka.json",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
@@ -20,6 +22,7 @@ const CORE = [
   "./index.html",
   "./js/chars.js",
   "./js/data/common.js",
+  "./js/data/fukuoka.js",
   "./js/data/osaka.js",
   "./js/data/tokyo.js",
   "./js/install.js",

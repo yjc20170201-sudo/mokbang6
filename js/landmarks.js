@@ -175,6 +175,12 @@ export const LANDMARKS = {
     const cap = new THREE.Mesh(new THREE.ConeGeometry(2600, 1100, 48, 1), s); cap.position.y = 3800 - 550 - 20; g.add(cap);
     return g;
   },
+  dome({ color = '#d9dfe4', r = 62, h = 40 } = {}) { // round stadium or shell-roofed hall
+    const g = new THREE.Group();
+    g.add(cyl(r, r * 1.04, 26, toon('#c4b79f'), 28, 0, 0));
+    const roof = new THREE.Mesh(new THREE.SphereGeometry(r, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2), toon(color)); roof.scale.y = h / r; roof.position.y = 26; g.add(roof);
+    return g;
+  },
   terminal() {
     const g = new THREE.Group();
     g.add(box(600, 30, 110, toon('#d9dee4')));

@@ -227,6 +227,16 @@ export function makeTaxi(color = '#1c2b3a', top = '#f7c948') {
   g.scale.setScalar(6.5);
   return g;
 }
+export function makeBus(color = '#d8412f') {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(7.6, 2.1, 2.3), toon('#f4f1ea')); body.position.y = 1.75; g.add(body);
+  const band = new THREE.Mesh(new THREE.BoxGeometry(7.66, 0.6, 2.36), toon(color)); band.position.y = 1.1; g.add(band);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.75, 2.38), toon('#8fb9d6')); glass.position.y = 2.15; g.add(glass);
+  const wg = new THREE.CylinderGeometry(0.5, 0.5, 0.3, 14), wm = toon('#1b1b1b');
+  for (const [x, z] of [[2.4, 1.1], [2.4, -1.1], [-2.4, 1.1], [-2.4, -1.1]]) { const w = new THREE.Mesh(wg, wm); w.rotation.x = Math.PI / 2; w.position.set(x, 0.5, z); g.add(w); }
+  g.scale.setScalar(6.5);
+  return g;
+}
 export function makePlane() {
   const g = new THREE.Group();
   const white = toon('#f7f8fa'), blue = toon('#1f3a5f'), red = toon('#e0442f');
