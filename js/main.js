@@ -761,6 +761,7 @@ function tipsHTML() {
   return [
     installHTML(),
     T.calendar?.length ? sec(T.calendarTitle || '📅 예약 달력 (11/9 출발 기준)', ul(T.calendar)) : '',
+    T.eat?.length ? sec(T.eatTitle || '🍡 간식', ul(T.eat)) : '',
     T.season?.length ? sec(T.seasonTitle || '🍂 11월 날씨·계절', ul(T.season)) : '',
     T.flight ? sec('✈️ 항공편', `<div class="card"><h4>${esc(T.flight.title)}</h4><ul>${T.flight.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`) : '',
     sec(isFamily() ? '💰 나눠 내기 계산기' : '💰 총무 계산기', `<div class="card calc"><label for="calcYen">총액 (엔)<input id="calcYen" inputmode="numeric" value="${store.get('calcYen', 18000)}"></label><label for="calcN">인원<input id="calcN" inputmode="numeric" value="${N()}"></label><label for="calcRate">100엔 = 원<input id="calcRate" inputmode="decimal" value="${(krwRate() * 100).toFixed(1)}"></label><span></span><output id="calcOut"></output></div>`),
@@ -1753,7 +1754,7 @@ function openIntro(first = false) {
   };
 }
 const CITY_META = {
-  fukuoka: { emoji: '🧳', name: '후쿠오카 가족여행', points: ['1/5(화)~9(토) · 어른 4, 아이 4 · 제주 직항', '팀랩 · 키자니아 · 돌고래 쇼 · 캐널시티', '명품과 중고명품 쇼핑', '두 팀으로 나뉘는 날은 팀별 일정'] },
+  fukuoka: { emoji: '🧳', name: '후쿠오카 가족여행', points: ['1/5(화)~9(토) · 어른 4, 아이 4 · 제주 직항', '팀랩 · 키자니아 · 돌고래 쇼 · 캐널시티', '명품과 중고명품 쇼핑', '활오징어회 · 모츠나베 · 와규 야키니쿠', '두 팀으로 나뉘는 날은 팀별 일정'] },
   osaka: { emoji: '🐙', name: '오사카', points: ['11/9(월)~13(금) 확정 · 5명 · 제주 직항', '테니스 두 번 (실내 코트)', '쿠시카츠·오코노미야키·고베규', '실제 여행 약 3.5일'] },
   tokyo: { emoji: '🗼', name: '도쿄', points: ['대한항공 직항 (겨울 주 5회)', '테니스 두 번 (시오미 하드·모리시타 옴니)', '츠키지·몬자·골든가이', '규모 크고 이동 많음'] },
 };
